@@ -14,7 +14,9 @@ import hashlib
 import hmac
 import json
 import os
+import queue
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -210,6 +212,8 @@ def main() -> None:
         "--session",
         "interface='org.freedesktop.Notifications',member='Notify'",
     ]
+    if shutil.which("stdbuf"):
+        cmd = ["stdbuf", "-oL", "-eL", *cmd]
     try:
         proc = subprocess.Popen(
             cmd,
@@ -238,8 +242,8 @@ def main() -> None:
         summary = strs[2] if len(strs) > 2 else ""
         body = strs[3] if len(strs) > 3 else ""
         combined = f"{summary} {body}".strip()
-        if args.dry_run:
-            print(f"[DRY-RUN NOTIFY] app={app_name!r} summary={summary!r} body={body!r}", flush=True)
+        if args.dry_run or os.environ.get("LOG_ALL_NOTIFY", "").lower() in ("1", "true", "yes"):
+            print(f"[NOTIFY] app={app_name!r} summary={summary!r} body={body!r}", flush=True)
 
         if title_keywords and not any(kw in summary or kw in app_name for kw in title_keywords):
             return
@@ -272,9 +276,30 @@ def main() -> None:
         print(f"[CALLBACK] amountCents={cents} eventId={event_id} HTTP={code} resp={resp[:200]}", flush=True)
 
     assert proc.stdout is not None
+    line_queue: queue.Queue[str | None] = queue.Queue()
+
+    def reader_loop() -> None:
+        assert proc.stdout is not None
+        try:
+            for raw_line in proc.stdout:
+                line_queue.put(raw_line)
+        finally:
+            line_queue.put(None)
+
+    threading.Thread(target=reader_loop, daemon=True).start()
+
     try:
-        for line in proc.stdout:
-            if stop_event.is_set():
+        while not stop_event.is_set():
+            try:
+                line = line_queue.get(timeout=0.3)
+            except queue.Empty:
+                if buffer_lines:
+                    flush_block(buffer_lines)
+                    buffer_lines = []
+                if proc.poll() is not None:
+                    break
+                continue
+            if line is None:
                 break
             if line.startswith("method call ") and "member=Notify" in line:
                 flush_block(buffer_lines)
@@ -285,6 +310,10 @@ def main() -> None:
                     buffer_lines = []
                 else:
                     buffer_lines.append(line)
+                    # org.freedesktop.Notifications.Notify 最后一个参数是 expire_timeout (int32)
+                    if line.lstrip().startswith("int32 ") and len(extract_dbus_strings(buffer_lines)) >= 4:
+                        flush_block(buffer_lines)
+                        buffer_lines = []
         flush_block(buffer_lines)
     finally:
         stop_event.set()
