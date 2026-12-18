@@ -55,6 +55,11 @@ services:
       app:
         condition: service_healthy
     command: ["npm", "run", "worker"]
+    healthcheck:
+      test: ["CMD-SHELL", "pidof node >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     env_file:
       - .env
     environment:
