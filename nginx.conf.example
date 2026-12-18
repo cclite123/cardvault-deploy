@@ -1,0 +1,30 @@
+# Nginx / 宝塔 / 1Panel 反向代理参考配置
+# 使用此配置时，请在 .env 中设置：
+#   APP_ORIGIN=https://shop.example.com
+#   TRUSTED_PROXY_MODE=single_proxy   # 若前面还套了 Cloudflare，请改为 cloudflare
+
+server {
+    listen 80;
+    server_name shop.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name shop.example.com;
+
+    ssl_certificate     /etc/nginx/certs/shop.example.com.pem;
+    ssl_certificate_key /etc/nginx/certs/shop.example.com.key;
+
+    client_max_body_size 10m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
+}
