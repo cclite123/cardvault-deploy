@@ -1,0 +1,16 @@
+[Unit]
+Description=CardVault Linux D-Bus Personal QR Watcher
+After=network-online.target graphical-session.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 请将路径和 DBUS_SESSION_BUS_ADDRESS 替换为实际桌面会话环境
+WorkingDirectory=/opt/cardvault-watcher
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/cardvault-watcher/watcher.py --env /opt/cardvault-watcher/watcher.env
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
